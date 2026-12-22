@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TwinForge · 2D to 3D Digital Twin Platform</title>
+<meta name="claude:search" content="TwinForge turns an uploaded floor plan or photo of a building, warehouse or house into an explorable 3D digital twin. You walk through it in first person, click any object to inspect its ID, category and dimensions, filter by colour-coded category, and save projects. Dark futuristic dashboard; also known as a digital twin viewer, floor plan to 3D converter or warehouse visualizer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header id="topbar">
+  <a class="brand" href="#landing" data-go="landing"><span class="logo"></span><b>TwinForge</b></a>
+  <nav id="nav">
+    <button data-go="landing">Home</button>
+    <button data-go="dashboard">Dashboard</button>
+    <button data-go="upload">Upload</button>
+    <button data-go="workspace" id="navWorkspace">3D Workspace</button>
+  </nav>
+  <span id="saveChip" class="chip" hidden></span>
+</header>
+
+<main>
+  <!-- ============ LANDING ============ -->
+  <section id="page-landing" class="page">
+    <div class="hero">
+      <div class="hero-copy">
+        <span class="eyebrow">AI-assisted digital twin platform</span>
+        <h1>Step inside any floor plan.</h1>
+        <p class="lead">Upload a plan or a photo of a warehouse, factory, office or house. TwinForge builds a 3D space you can walk through, click through and filter by category, without visiting the site.</p>
+        <div class="cta-row">
+          <button class="btn primary lg" id="ctaUpload">Upload a plan</button>
+          <button class="btn lg" id="ctaSample">Explore a sample warehouse</button>
+        </div>
+        <p class="fine">Runs entirely in your browser. Nothing is uploaded to a server.</p>
+      </div>
+      <div class="hero-art" id="heroArt" aria-hidden="true"></div>
+    </div>
+    <div class="band">
+      <h2>From flat image to inspectable environment</h2>
+      <div class="steps">
+        <div class="step"><i>1</i><h3>Upload</h3><p>Drop a floor plan, layout or photograph. The system works out which one it is.</p></div>
+        <div class="step"><i>2</i><h3>Generate &amp; preview</h3><p>Walls, openings, rooms and objects are extracted and extruded into 3D. Review before you enter.</p></div>
+        <div class="step"><i>3</i><h3>Enter &amp; inspect</h3><p>Walk around, click any object for its ID and dimensions, and colour-filter by category.</p></div>
+      </div>
+    </div>
+    <div class="band">
+      <div class="feat-grid" id="features"></div>
+    </div>
+    <div class="band honest">
+      <h2>What is measured and what is estimated</h2>
+      <p>Floor plans give reliable footprints. They do not give heights, so wall and object heights are assumptions. A single photograph gives even less: the space is an AI-style estimate with the photo projected on the far wall. Every project lists its assumptions, and anything you confirm yourself can be marked as verified.</p>
+    </div>
+  </section>
+
+  <!-- ============ DASHBOARD ============ -->
+  <section id="page-dashboard" class="page">
+    <div class="page-head">
+      <div><h1>Dashboard</h1><p class="muted">Your 3D projects, inventory and statistics.</p></div>
+      <button class="btn primary" data-go="upload">+ Upload new image</button>
+    </div>
+    <div id="dashBody"></div>
+  </section>
+
+  <!-- ============ UPLOAD ============ -->
+  <section id="page-upload" class="page">
+    <div class="page-head"><div><h1>Upload an image</h1><p class="muted">Floor plans, layouts and photographs are analysed locally in your browser.</p></div></div>
+    <div class="upload-grid">
+      <div class="card">
+        <label id="drop" class="drop" for="file">
+          <input id="file" type="file" accept="image/*,.pdf,application/pdf" hidden>
+          <div id="dropEmpty"><div class="drop-ico">⬆</div><b>Drop an image here or click to browse</b><span class="muted">PNG, JPG, WebP, SVG · floor plans, warehouse layouts, reference photos</span></div>
+          <div id="dropFull" hidden><canvas id="prevCanvas"></canvas><span id="prevName" class="muted"></span></div>
+        </label>
+        <div class="samples"><span class="muted">No file handy? Try a sample plan:</span>
+          <button class="btn sm" data-sample="warehouse">Sample warehouse</button>
+          <button class="btn sm" data-sample="house">Sample house</button>
+          <button class="btn sm" data-sample="office">Sample line drawing</button></div>
+      </div>
+      <div class="card form">
+        <label>Project name<input id="optName" type="text" placeholder="e.g. Distribution centre — Hall 2"></label>
+        <label>Input type
+          <select id="optKind"><option value="auto">Auto-detect (recommended)</option><option value="floorplan">Floor plan / layout</option><option value="photo">Photograph</option></select></label>
+        <label>Environment type
+          <select id="optEnv"></select></label>
+        <div class="row2">
+          <label>Real width of the image (m)<input id="optWidth" type="number" min="1" step="0.5" placeholder="optional"></label>
+          <label>Wall / ceiling height (m)<input id="optHeight" type="number" min="2" step="0.1" placeholder="default"></label>
+        </div>
+        <p class="hint">Without a real width, scale is <b>assumed</b> and flagged as an estimate everywhere. Entering the width of the plan in metres scales every dimension.</p>
+        <label class="opt" style="margin:0"><input type="checkbox" id="optAI"> Use on-device AI for photographs (depth + object detection)</label>
+        <p class="hint">Photos only. Runs in your browser and downloads about 180 MB of models on first use, so it needs internet access and does not work inside the sandboxed preview. Without it, a photo only gives an estimated empty room.</p>
+        <button class="btn primary lg" id="btnGenerate" disabled>Generate 3D model</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ WORKSPACE ============ -->
+  <section id="page-workspace" class="page ws">
+    <div id="viewport"></div>
+    <div id="draftBanner" hidden></div>
+    <div id="hud"><div id="hudTitle"></div><div id="hudHint"></div></div>
+    <div id="hoverTip" hidden></div>
+
+    <aside id="leftPanel" class="panel left">
+      <div class="panel-head">
+        <div class="tabs" id="leftTabs">
+          <button data-tab="cats" class="on">Categories</button><button data-tab="sections">Sections</button><button data-tab="views">Views</button>
+        </div>
+        <button class="icon" data-collapse="leftPanel" title="Collapse panel">⟨</button>
+      </div>
+      <div class="panel-body" id="leftBody"></div>
+    </aside>
+
+    <aside id="rightPanel" class="panel right">
+      <div class="panel-head">
+        <div class="tabs" id="rightTabs"><button data-tab="inspect" class="on">Inspector</button><button data-tab="objects">Objects</button></div>
+        <button class="icon" data-collapse="rightPanel" title="Collapse panel">⟩</button>
+      </div>
+      <div class="panel-body" id="rightBody"></div>
+    </aside>
+    <button class="peek peek-l" id="peekL" title="Show categories">☰</button>
+    <button class="peek peek-r" id="peekR" title="Show inspector">ⓘ</button>
+
+    <div id="toolbar">
+      <div class="grp" id="tbCam">
+        <button data-mode="orbit" title="Aerial / orbit view (1)">Aerial</button>
+        <button data-mode="top" title="Top-down view (2)">Top</button>
+        <button data-mode="first" title="First-person walk (3)">First-person</button>
+        <button data-mode="third" title="Third-person walk (4)">Third-person</button>
+      </div>
+      <div class="grp" id="tbStyle">
+        <button data-style="real" title="Realistic rendering">Realistic</button>
+        <button data-style="arch" title="Simplified architectural rendering">Architectural</button>
+        <button data-style="cat" title="Colour by category">Category</button>
+      </div>
+      <div class="grp">
+        <button id="tbZoomOut" title="Zoom out">−</button>
+        <button id="tbZoomIn" title="Zoom in">+</button>
+        <button id="tbSpin" title="Rotate 360°">⟳ 360°</button>
+        <button id="tbReset" title="Reset view">Reset</button>
+      </div>
+      <div class="grp">
+        <button id="tbDraw" title="Draw an object on the floor">✎ Draw object</button>
+        <button id="tbSaveView" title="Save current camera view">★ Save view</button>
+        <button id="tbInfo" title="Project info and assumptions">Info</button>
+      </div>
+    </div>
+    <div id="dpad" hidden>
+      <button data-key="KeyW">▲</button><button data-key="KeyA">◀</button><button data-key="KeyS">▼</button><button data-key="KeyD">▶</button>
+    </div>
+  </section>
+</main>
+
+<div id="modalRoot" hidden></div>
+<div id="toast" hidden></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
+<script src="js/presets.js"></script>
+<script src="js/analysis.js"></script>
+<script src="js/samples.js"></script>
+<script src="js/store.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/scene.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
