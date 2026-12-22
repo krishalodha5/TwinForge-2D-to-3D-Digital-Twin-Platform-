@@ -34,7 +34,7 @@
           <button class="btn primary lg" id="ctaUpload">Upload a plan</button>
           <button class="btn lg" id="ctaSample">Explore a sample warehouse</button>
         </div>
-        <p class="fine">Runs entirely in your browser. Nothing is uploaded to a server.</p>
+        <p class="fine">Claude AI reads any plan, sketch, photo, PDF or written description and rebuilds the architecture. Without the server, an offline analyser runs entirely in your browser.</p>
       </div>
       <div class="hero-art" id="heroArt" aria-hidden="true"></div>
     </div>
@@ -66,12 +66,12 @@
 
   <!-- ============ UPLOAD ============ -->
   <section id="page-upload" class="page">
-    <div class="page-head"><div><h1>Upload an image</h1><p class="muted">Floor plans, layouts and photographs are analysed locally in your browser.</p></div></div>
+    <div class="page-head"><div><h1>Upload an image or describe a space</h1><p class="muted">Floor plans, sketches, site plans, photographs, PDFs or a written description.</p></div></div>
     <div class="upload-grid">
       <div class="card">
         <label id="drop" class="drop" for="file">
           <input id="file" type="file" accept="image/*,.pdf,application/pdf" hidden>
-          <div id="dropEmpty"><div class="drop-ico">⬆</div><b>Drop an image here or click to browse</b><span class="muted">PNG, JPG, WebP, SVG · floor plans, warehouse layouts, reference photos</span></div>
+          <div id="dropEmpty"><div class="drop-ico">⬆</div><b>Drop an image here or click to browse</b><span class="muted">PNG, JPG, WebP, SVG, PDF · floor plans, sketches, layouts, photos, renders</span></div>
           <div id="dropFull" hidden><canvas id="prevCanvas"></canvas><span id="prevName" class="muted"></span></div>
         </label>
         <div class="samples"><span class="muted">No file handy? Try a sample plan:</span>
@@ -80,6 +80,11 @@
           <button class="btn sm" data-sample="office">Sample line drawing</button></div>
       </div>
       <div class="card form">
+        <label>Analysis engine
+          <select id="optEngine"><option value="claude">Claude AI: walls, rooms and identified objects (recommended)</option><option value="local">Offline analyser (in the browser)</option></select></label>
+        <p class="hint" id="engineHint">Checking whether the Claude API server is running…</p>
+        <label>Describe the space <span class="muted">(optional with an image; enough on its own with Claude)</span>
+          <textarea id="optDesc" rows="3" placeholder="e.g. 3-bedroom apartment, open kitchen and living room, 2 bathrooms, balcony. Or notes about the uploaded plan."></textarea></label>
         <label>Project name<input id="optName" type="text" placeholder="e.g. Distribution centre — Hall 2"></label>
         <label>Input type
           <select id="optKind"><option value="auto">Auto-detect (recommended)</option><option value="floorplan">Floor plan / layout</option><option value="photo">Photograph</option></select></label>
@@ -163,6 +168,8 @@
 <script src="js/presets.js"></script>
 <script src="js/analysis.js"></script>
 <script src="js/samples.js"></script>
+<script src="js/layout.js"></script>
+<script src="js/api.js"></script>
 <script src="js/store.js"></script>
 <script src="js/ai.js"></script>
 <script src="js/scene.js"></script>

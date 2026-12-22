@@ -1,0 +1,18 @@
+{
+  "name": "twinforge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TwinForge: turn floor plans, photos, sketches or text descriptions into explorable 3D digital twins (Claude-powered layout extraction).",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test/layout.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.24.0",
+    "image-size": "^2.4.0"
+  }
+}
