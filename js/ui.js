@@ -112,6 +112,26 @@
     $('#btnGenerate').onclick = generate;
     $('#optEnv').onchange = () => { const e = DT.ENVS[$('#optEnv').value]; $('#optWidth').placeholder = e ? 'optional (assumed ' + e.widthM + ')' : 'optional, but recommended'; $('#optHeight').placeholder = e ? 'default ' + e.wallH : 'default for the detected type'; };
     $('#optEnv').onchange();
+    // analysis engine: Claude through the local server when it is running, otherwise the offline analyser
+    const syncGen = () => {
+      const claude = $('#optEngine').value === 'claude' && S.ai;
+      $('#btnGenerate').disabled = !S.up.src && !(claude && $('#optDesc').value.trim());
+      $('#engineHint').innerHTML = S.ai
+        ? (claude ? 'Claude (' + esc(S.aiModel) + ') extracts walls, doors, windows, rooms and identified objects from any image, or designs a layout from your description. Input is sent to the Claude API through your TwinForge server and takes about a minute.'
+          : 'The offline analyser runs in your browser with classical computer vision. It needs an image and recognises fewer object types.')
+        : S.aiState === 'nocreds' ? 'The server is running, but Claude is not available: ' + esc(S.aiError || 'no credentials').replace(/`([^`]+)`/g, '<code>$1</code>') + ' Then reload this page. Using the offline analyser for now.'
+          : 'Claude AI needs the TwinForge server: run <code>npm start</code> and open <code>http://localhost:3000</code>. Using the offline analyser for now.';
+    };
+    $('#optDesc').addEventListener('input', syncGen);
+    $('#optEngine').onchange = syncGen;
+    S.ai = false;
+    DT.api.health().then((h) => {
+      S.ai = !!(h && h.ai); S.aiModel = h && h.model; S.aiError = h && h.error; S.aiState = h ? (h.ai ? 'ok' : 'nocreds') : 'noserver';
+      const sel = $('#optEngine');
+      sel.options[0].disabled = !S.ai;
+      if (!S.ai) sel.value = 'local';
+      syncGen();
+    });
   }
   function loadScript(src) { return new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = src; sc.onload = res; sc.onerror = () => rej(new Error('could not load ' + src)); document.head.appendChild(sc); }); }
   async function readPdf(f) {
@@ -172,16 +192,52 @@
     return { canvas: c, data: x.getImageData(0, 0, c.width, c.height) };
   }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** Claude layout API: any image and/or a written description -> walls, openings, rooms, identified objects. */
+  async function generateClaude(desc, opts, say) {
+    const payload = { text: desc, env: opts.env !== 'auto' ? opts.env : undefined, widthM: opts.widthM || undefined, wallH: opts.wallH || undefined };
+    if (opts.kind && opts.kind !== 'auto') payload.text = (desc ? desc + '\n' : '') + 'The uploaded image is a ' + (opts.kind === 'photo' ? 'photograph' : 'floor plan / layout drawing') + '.';
+    if (S.up.src) { // send the image at exactly the size Claude processes, so its pixel coordinates map 1:1
+      const rs = DT.layout.resizedSize(S.up.w, S.up.h), c = document.createElement('canvas'); c.width = rs[0]; c.height = rs[1];
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(S.up.src, 0, 0, c.width, c.height);
+      let url = c.toDataURL('image/png');
+      if (url.length > 6.5e6) url = c.toDataURL('image/jpeg', 0.9); // stay well under the API's per-image size limit
+      payload.image = url;
+    }
+    const res = await DT.api.analyze(payload, say);
+    const p = res.project;
+    p.name = $('#optName').value.trim() || (res.layout && res.layout.title) || S.up.name || 'Untitled project';
+    if (S.up.src && p.overlay) p.srcImage = grab(640).canvas.toDataURL('image/jpeg', 0.8); // plan coordinates match the image: allow the floor overlay
+    if (res.meta) p.source.usage = { input: res.meta.usage && res.meta.usage.input_tokens, output: res.meta.usage && res.meta.usage.output_tokens, ms: res.meta.ms };
+    return p;
+  }
   async function generate() {
-    if (!S.up.src) return;
+    const desc = ($('#optDesc').value || '').trim(), useClaude = $('#optEngine').value === 'claude' && S.ai;
+    if (!S.up.src && !(useClaude && desc)) { toast(useClaude || !S.ai ? 'Upload an image' + (S.ai ? ' or describe the space' : '') + ' first.' : 'The offline analyser needs an image. Switch the engine to Claude AI to build from a description.'); return; }
     const stages = ['Reading pixels…', 'Classifying input (floor plan or photograph)…', 'Extracting walls, openings and rooms…', 'Segmenting colour-coded objects…', 'Building the 3D scene…'];
     const ov = document.createElement('div'); ov.id = 'overlay';
     ov.innerHTML = '<div class="card box"><h3>Generating 3D model</h3><div class="bar"><i></i></div><div class="muted" id="ovTxt"></div></div>'; document.body.appendChild(ov);
     const step = async (i) => { $('#ovTxt').textContent = stages[i]; $('.bar i', ov).style.width = ((i + 1) / stages.length * 100) + '%'; await wait(140); };
+    const opts = { kind: $('#optKind').value, env: $('#optEnv').value, widthM: parseFloat($('#optWidth').value) || null, wallH: parseFloat($('#optHeight').value) || null };
     try {
+      if (useClaude) {
+        let pct = 4;
+        const say = (m) => { const t = $('#ovTxt'); if (t) t.textContent = m; pct = Math.min(95, pct + (95 - pct) * 0.08); const b = $('.bar i', ov); if (b) b.style.width = pct + '%'; };
+        say('Sending to Claude…');
+        try {
+          const p = await generateClaude(desc, opts, say);
+          p.id = DT.store.newId(); p.created = Date.now();
+          ov.remove();
+          if (!p.report.walls && !p.report.objects) toast('Claude found no walls or objects in this input. Try a clearer image or add a description.', 6000);
+          openProject(p, { draft: true });
+          return;
+        } catch (err) {
+          console.error(err);
+          if (!S.up.src) throw err;
+          toast('Claude analysis failed (' + err.message + '). The offline analyser was used instead.', 8000);
+        }
+      }
       await step(0); const big = grab(800);
       await step(1);
-      const opts = { kind: $('#optKind').value, env: $('#optEnv').value, widthM: parseFloat($('#optWidth').value) || null, wallH: parseFloat($('#optHeight').value) || null };
       await step(2); await step(3);
       const res = DT.analysis.run(big.data, opts);
       await step(4);
@@ -418,6 +474,11 @@
     if (o.basis === 'plan-pattern') return 'A row of near-identical enclosed shapes (for example stair treads), grouped into one object. Its category cannot be known from the drawing.';
     if (o.basis === 'plan-symbol') return 'Recognised from a line drawing on the plan by its size and shape (looks like: ' + (o.kind || 'object') + '). This is a best guess; rename or recategorise it if it is something else. Height is a typical value.';
     if (o.basis === 'plan-outline') return 'Closed outline on the plan, listed as an object because it encloses a small rectangular area. What it is cannot be known from the outline, so recategorise it.';
+    const src = p && p.source && p.source.model ? p.source.model : 'Claude';
+    if (o.basis === 'ai-wall') return (o.exterior ? 'Exterior wall' : 'Interior wall') + ' traced by ' + src + ' along its centre-line, then joined to neighbouring walls at the corners. Height is the project ceiling height.';
+    if (o.basis === 'ai-opening') return (o.aiType ? o.aiType.replace(/_/g, ' ').replace(/^./, (m) => m.toUpperCase()) : 'Opening') + ' identified by ' + src + ' on its host wall, ' + f2(o.ow || Math.max(o.w, o.d)) + ' m wide. Sill and head heights are standard assumptions.';
+    if (o.basis === 'ai-detect-plan') return 'Identified by ' + src + ' as “' + (o.label || c.single) + '” (confidence ' + Math.round((o.conf || 0) * 100) + '%). Footprint and position come from the input; height is a typical value unless the input showed it.';
+    if (o.basis === 'ai-design') return 'Placed by ' + src + ' to furnish the layout described (“' + (o.label || c.single) + '”). It is a design proposal, not a measurement.';
     if (o.basis === 'ai-detect') return c.single + ' found in the photo by the on-device detector as “' + (o.label || c.name) + '”. Position and size come from the predicted depth and the detection box.';
     void p; return '';
   }
@@ -470,6 +531,7 @@
     ctx.fillStyle = '#17233a'; p.floor.forEach((r) => ctx.fillRect(X((r[0] - gw / 2) * cellM), Z((r[1] - gh / 2) * cellM), (r[2] - r[0] + 1) * cellM * k, (r[3] - r[1] + 1) * cellM * k));
     p.objects.forEach((q) => {
       const c = catOf(p, q.catId); ctx.fillStyle = q.type === 'wall' ? '#64748b' : c.color; ctx.globalAlpha = q.type === 'wall' ? 1 : 0.8;
+      if (q.rot) { const cs = DT.layout.corners(q); ctx.beginPath(); cs.forEach((c2, i) => (i ? ctx.lineTo(X(c2[0]), Z(c2[1])) : ctx.moveTo(X(c2[0]), Z(c2[1])))); ctx.closePath(); ctx.fill(); return; }
       ctx.fillRect(X(q.x - q.w / 2), Z(q.z - q.d / 2), Math.max(1.5, q.w * k), Math.max(1.5, q.d * k));
     });
     ctx.globalAlpha = 1; ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 2;
@@ -624,10 +686,13 @@
     const p = S.project; if (!p) return;
     openModal('<h2>Project info &amp; assumptions</h2>'
       + '<label>Project name<input id="piName" type="text" value="' + esc(p.name) + '"></label>'
-      + '<p class="muted" style="margin:10px 0 0">' + (p.kind === 'floorplan' ? 'Floor plan' : 'Photograph') + ' · ' + esc(envLabel(p.env)) + ' · scale <b>' + (p.scaleSource === 'user' ? 'supplied by you' : 'assumed') + '</b></p>'
+      + '<p class="muted" style="margin:10px 0 0">' + (p.source && p.source.engine === 'claude' ? 'Claude layout (' + esc((p.source.input || '').replace(/_/g, ' ')) + ')' : p.kind === 'floorplan' ? 'Floor plan' : 'Photograph') + ' · ' + esc(envLabel(p.env)) + ' · scale <b>' + (p.scaleSource === 'user' ? 'supplied by you' : p.scaleBasis === 'drawing' ? 'read from the drawing' : p.scaleBasis === 'designed' ? 'designed by the AI' : p.scaleBasis === 'estimated' ? 'estimated by the AI' : 'assumed') + '</b></p>'
+      + (p.source && p.source.summary ? '<p style="margin:8px 0 0">' + esc(p.source.summary) + '</p>' : '')
       + '<h3 style="font-size:15px;margin:16px 0 4px">What is AI-estimated here</h3><ul>' + (p.assumptions || []).map((a) => '<li>' + esc(a) + '</li>').join('') + '</ul>'
       + '<p class="leg"><span class="badge est">amber</span> outlines (Categories → Display) mark geometry that is estimated and not yet verified. Tick “I have verified these measurements” on an object once you have confirmed it.</p>'
-      + '<h3 style="font-size:15px;margin:16px 0 4px">Pipeline</h3><p class="muted" style="margin:0">This build analyses images locally with classical computer vision: ink and colour segmentation, wall run extraction, gap analysis and flood-fill rooms. The analysis step is isolated so a server model stack (depth estimation, instance segmentation, image-to-3D, e.g. behind a FastAPI service) can return the same project JSON and replace it.</p>'
+      + '<h3 style="font-size:15px;margin:16px 0 4px">Pipeline</h3><p class="muted" style="margin:0">' + (p.source && p.source.engine === 'claude'
+        ? 'The input was sent to ' + esc(p.source.model || 'Claude') + ' through the TwinForge server (POST /api/analyze). Claude returned a structured layout (wall centre-lines, openings on walls, room polygons, identified objects with categories), which js/layout.js cleaned up and extruded into this model.' + (p.source.usage && p.source.usage.ms ? ' Took ' + Math.round(p.source.usage.ms / 1000) + ' s, ' + (p.source.usage.input || 0) + ' input / ' + (p.source.usage.output || 0) + ' output tokens.' : '')
+        : 'This project was analysed locally with classical computer vision: ink and colour segmentation, wall run extraction, gap analysis and flood-fill rooms. Run the TwinForge server (npm start) to use the Claude layout engine instead.') + '</p>'
       + '<div class="foot"><button class="btn" data-copy>Copy project JSON</button><button class="btn primary" data-ok>Done</button></div>', (m) => {
       $('[data-ok]', m).onclick = () => { const n = $('#piName', m).value.trim(); if (n && n !== p.name) { p.name = n; $('#hudTitle').textContent = n; markDirty(); } closeModal(); };
       $('[data-copy]', m).onclick = () => { const j = JSON.stringify(Object.assign({}, p, { srcImage: undefined, thumb: undefined, photo: p.photo ? Object.assign({}, p.photo, { url: undefined }) : undefined })); try { g.navigator.clipboard.writeText(j).then(() => toast('Project JSON copied.')).catch(() => toast('Copy was blocked by the browser.')); } catch (e) { toast('Copy was blocked by the browser.'); } };

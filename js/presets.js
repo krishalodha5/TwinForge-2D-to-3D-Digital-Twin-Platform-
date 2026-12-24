@@ -20,6 +20,8 @@
     toilet: { cat: 'fixture', name: 'Toilet', h: 0.75 }, sink: { cat: 'fixture', name: 'Sink / vanity', h: 0.85 },
     column: { cat: 'structure', name: 'Steel column', h: 8 }, truss: { cat: 'structure', name: 'Roof truss', h: 1.6 }, beam: { cat: 'structure', name: 'Roof beam', h: 0.2 },
     fixture: { cat: 'fixture', name: 'Fixture', h: 0.8 }, furniture: { cat: 'furniture', name: 'Furniture item', h: 0.8 },
+    chair: { cat: 'furniture', name: 'Chair', h: 0.9 }, desk: { cat: 'desk', name: 'Desk', h: 0.75 },
+    rack: { cat: 'container', name: 'Shelving / racking', h: 2.4 }, plant: { cat: 'decor', name: 'Plant', h: 1.1 },
   };
 
   DT.ENVS = {

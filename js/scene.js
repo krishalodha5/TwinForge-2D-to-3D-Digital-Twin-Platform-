@@ -196,7 +196,8 @@
       let tint = null; try { if (proj.floorTint) tint = DT.ai.unb64(proj.floorTint.data); } catch (er) { tint = null; }
       proj.floor.forEach((r) => { for (let y = r[1]; y <= r[3]; y++) for (let x = r[0]; x <= r[2]; x++) fl[y * gw + x] = 1; });
       const cell = (v, n, half) => Math.max(0, Math.min(n - 1, Math.floor(v / cellM + half)));
-      proj.objects.forEach((o) => { if (o.type !== 'wall' && o.type !== 'opening') return; const x0 = cell(o.x - o.w / 2, gw, gw / 2), x1 = cell(o.x + o.w / 2 - 1e-6, gw, gw / 2), y0 = cell(o.z - o.d / 2, gh, gh / 2), y1 = cell(o.z + o.d / 2 - 1e-6, gh, gh / 2); for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) block[y * gw + x] = 1; });
+      proj.objects.forEach((o) => { if ((o.type === 'wall' || o.type === 'opening') && o.rot) DT.layout.rasterObj(proj.grid, o, cellM * 0.75, (c) => { block[c] = 1; }); });
+      proj.objects.forEach((o) => { if ((o.type !== 'wall' && o.type !== 'opening') || o.rot) return; const x0 = cell(o.x - o.w / 2, gw, gw / 2), x1 = cell(o.x + o.w / 2 - 1e-6, gw, gw / 2), y0 = cell(o.z - o.d / 2, gh, gh / 2), y1 = cell(o.z + o.d / 2 - 1e-6, gh, gh / 2); for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) block[y * gw + x] = 1; });
       const rooms = [];
       for (let i0 = 0; i0 < gw * gh; i0++) {
         if (!fl[i0] || block[i0] || lab[i0] >= 0) continue;
@@ -210,6 +211,9 @@
         const k = r.kinds;
         r.type = k.car || k.vehicle ? 'garage' : (k.toilet || k.bathtub || k.shower) && r.area <= 14 ? 'bath' : k.counter && r.area < 30 ? 'kitchen' : r.area < 1.2 ? 'closet' : 'living';
         r.cx = ((r.x0 + r.x1 + 1) / 2 - gw / 2) * cellM; r.cz = ((r.y0 + r.y1 + 1) / 2 - gh / 2) * cellM;
+        // rooms typed by the AI (kitchen, bathroom, garage…) set the floor material directly
+        const typed = proj.rooms.filter((pr) => pr.ftype && lab[cell(pr.cz, gh, gh / 2) * gw + cell(pr.cx, gw, gw / 2)] === r.id);
+        if (typed.length) r.type = typed[0].ftype;
         if (false) {
           // floor colour as drawn in the picture: median over the room
           const ch = [0, 1, 2].map((q) => { const v = r.cells.map((c) => tint[c * 3 + q]).sort((a, b) => a - b); return v[v.length >> 1]; });
@@ -294,6 +298,11 @@
           if (o.type === 'opening' || o.type === 'zone') return;
           a.fillStyle = o.type === 'wall' ? 'rgba(0,0,0,1)' : 'rgba(0,0,0,.55)';
           const sh = o.type === 'wall' ? 0 : 0.04;
+          if (o.rot) { // rotated footprint: draw in the object's own frame (canvas y = world z, so the angle flips sign)
+            a.save(); a.translate((o.x / cellM + gw / 2 - cx0) * px, (o.z / cellM + gh / 2 - cz0) * px); a.rotate(-o.rot);
+            a.fillRect(-(o.w / 2 + sh) / cellM * px, -(o.d / 2 + sh) / cellM * px, (o.w + sh * 2) / cellM * px, (o.d + sh * 2) / cellM * px); a.restore();
+            return;
+          }
           a.fillRect(((o.x - o.w / 2 - sh) / cellM + gw / 2 - cx0) * px, ((o.z - o.d / 2 - sh) / cellM + gh / 2 - cz0) * px, (o.w + sh * 2) / cellM * px, (o.d + sh * 2) / cellM * px);
         });
         ctx.globalAlpha = 0.42; ctx.drawImage(ao, 0, 0); ctx.globalAlpha = 1;
@@ -405,8 +414,10 @@
       const { gw, gh, cellM } = proj.grid;
       const tex = new T.TextureLoader().load(proj.srcImage);
       tex.encoding = T.sRGBEncoding;
-      overlayMesh = new T.Mesh(new T.PlaneGeometry(gw * cellM, gh * cellM), new T.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.55, depthWrite: false }));
-      overlayMesh.rotation.x = -Math.PI / 2; overlayMesh.position.set(0, 0.03, 0); overlayMesh.userData.pick = false;
+      const ov = proj.overlay; // AI layouts: where the source image sits in world space (the grid is not the image there)
+      const sx = ov ? ov.x1 - ov.x0 : gw * cellM, sz = ov ? ov.z1 - ov.z0 : gh * cellM;
+      overlayMesh = new T.Mesh(new T.PlaneGeometry(sx, sz), new T.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.55, depthWrite: false }));
+      overlayMesh.rotation.x = -Math.PI / 2; overlayMesh.position.set(ov ? (ov.x0 + ov.x1) / 2 : 0, 0.03, ov ? (ov.z0 + ov.z1) / 2 : 0); overlayMesh.userData.pick = false;
       root.add(overlayMesh);
     }
 
@@ -432,6 +443,7 @@
       const cat = st.cats[o.catId] || st.cats.unclassified || { look: 'generic', color: '#999' };
       const w = Math.max(0.05, o.w), d = Math.max(0.05, o.d), h = Math.max(0.02, o.h);
       grp.position.set(o.x, o.y0 || 0, o.z);
+      grp.rotation.y = o.rot || 0; // angled walls and rotated objects (AI layouts); local x runs along the object's width
       const B = (a, b, c) => new T.BoxGeometry(a, b, c);
       const env = DT.ENVS[proj.env] || DT.ENVS.generic;
       const hv = hash(o.id + 1);
@@ -591,6 +603,42 @@
         P(new T.CylinderGeometry(0.015, 0.015, 0.6, 8), chrome(), -L / 2 + 0.05, 1.7, 0);
         return true;
       }
+      if (kind === 'chair') {
+        const sh = Math.min(0.46, h * 0.5), seat = std({ color: ['#374151', '#7c5c3e', '#3f5f7a', '#6b7280'][Math.floor(hv * 4)], roughness: 0.8 });
+        P(B(L * 0.9, 0.06, S * 0.9), seat, 0, sh, 0);
+        P(B(L * 0.9, Math.max(0.1, h - sh), 0.05), seat, 0, sh + (h - sh) / 2, -S * 0.45 + 0.025);
+        [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach((q) => P(B(0.035, sh, 0.035), std({ color: '#2b2b2b', metalness: 0.5, roughness: 0.4 }), q[0] * (L * 0.45 - 0.03), sh / 2, q[1] * (S * 0.45 - 0.03), { shadow: false }));
+        return true;
+      }
+      if (kind === 'desk') {
+        const th = Math.min(0.76, h || 0.75), top = std({ map: tiled('wood-desk', 128, drawWood('#c9a77c'), L, S), roughness: 0.55 });
+        P(B(L, 0.035, S), top, 0, th - 0.018, 0);
+        [-1, 1].forEach((q) => P(B(0.04, th - 0.035, S * 0.9), std({ color: '#3f4450', metalness: 0.4, roughness: 0.5 }), q * (L / 2 - 0.04), (th - 0.035) / 2, 0));
+        P(B(L * 0.3, 0.5, S * 0.85), std({ color: '#4b5563', roughness: 0.6 }), L * 0.3, 0.27, 0); // drawer pedestal
+        if (L >= 1) P(B(0.55, 0.34, 0.03), std({ color: '#0f172a', roughness: 0.2, metalness: 0.4 }), 0, th + 0.25, -S * 0.25, { shadow: false }); // monitor
+        return true;
+      }
+      if (kind === 'rack') { // pallet racking / shelving: upright frames, beams and stocked shelves
+        const rh = Math.max(0.8, h || 2.4), levels = Math.max(2, Math.min(7, Math.round(rh / (rh > 3 ? 1.5 : 0.45)))), bays = Math.max(1, Math.round(L / (rh > 3 ? 2.7 : 0.9)));
+        const up = std({ color: rh > 3 ? '#1d4ed8' : '#64748b', metalness: 0.5, roughness: 0.45 }), beam = std({ color: rh > 3 ? '#f97316' : '#94a3b8', metalness: 0.4, roughness: 0.5 });
+        for (let i = 0; i <= bays; i++) [-1, 1].forEach((q) => P(B(0.07, rh, 0.07), up, -L / 2 + (i * L) / bays, rh / 2, q * (S / 2 - 0.035), { shadow: false }));
+        for (let k = 1; k <= levels; k++) {
+          const y = (k * rh) / (levels + 0.3);
+          [-1, 1].forEach((q) => P(B(L, 0.08, 0.05), beam, 0, y, q * (S / 2 - 0.035), { shadow: false }));
+          for (let i = 0; i < bays; i++) if (hash(entry.o.id * 31 + k * 7 + i) > 0.25) {
+            const bw = (L / bays) * 0.8, bh = Math.min((rh / (levels + 0.3)) * 0.7, 1.3);
+            P(B(bw, bh, S * 0.85), std({ map: tiled('card', 128, drawCardboard, bw / 0.6, bh / 0.5), roughness: 0.9 }), -L / 2 + ((i + 0.5) * L) / bays, y + 0.04 + bh / 2, 0);
+          }
+        }
+        return true;
+      }
+      if (kind === 'plant') {
+        const ph = Math.max(0.3, h || 1.1), r = Math.min(S, 0.6) / 2;
+        P(new T.CylinderGeometry(r * 0.8, r * 0.6, ph * 0.3, 14), std({ color: '#9a5b3b', roughness: 0.8 }), 0, ph * 0.15, 0);
+        P(new T.SphereGeometry(r * 1.3, 14, 10), std({ color: '#3f7d3a', roughness: 0.9 }), 0, ph * 0.3 + r * 1.1, 0);
+        if (ph > 0.8) P(new T.SphereGeometry(r, 12, 8), std({ color: '#4d8f45', roughness: 0.9 }), r * 0.4, ph - r, 0);
+        return true;
+      }
       if (kind === 'wardrobe') {
         const wh = Math.min(h || 2.1, 2.2), wood = std({ map: tiled('wood-war', 128, drawWood('#b99572'), 1, 2), roughness: 0.6 });
         P(B(L, wh, S), wood, 0, wh / 2, 0);
@@ -654,10 +702,10 @@
     }
 
     function buildOpening(entry, o, env) {
-      const H = proj.wallH, ow = o.ow || Math.max(o.w, o.d), th = o.axis === 'h' ? o.d : o.w;
+      const H = proj.wallH, ow = o.ow || Math.max(o.w, o.d), th = o.axis === 'v' ? o.w : o.d;
       const wc = env.wall;
       const wallMat = () => std({ color: wc, roughness: 0.95 });
-      entry.group.rotation.y = o.axis === 'v' ? Math.PI / 2 : 0;
+      entry.group.rotation.y = o.axis === 'v' ? Math.PI / 2 : o.rot || 0;
       const B = (a, b, c) => new T.BoxGeometry(a, b, c);
       const homeDock = proj.env !== 'warehouse' && proj.env !== 'factory', topH = o.sub === 'dock' ? Math.min(homeDock ? 2.4 : 4, H) : 2.1;
       if (H - topH > 0.05) part(entry, B(ow, H - topH, th), wallMat(), 0, topH + (H - topH) / 2, 0);
@@ -692,11 +740,16 @@
       colliders = [];
       proj.objects.forEach((o) => {
         if ((o.y0 || 0) > 1.8) return; // overhead steelwork
-        if (o.type === 'wall' || (o.type === 'opening' && (o.sub === 'window' || o.sub === 'dock'))) colliders.push({ x0: o.x - o.w / 2, x1: o.x + o.w / 2, z0: o.z - o.d / 2, z1: o.z + o.d / 2 });
-        else if (o.type === 'box' && o.h > 0.3) colliders.push({ x0: o.x - o.w / 2, x1: o.x + o.w / 2, z0: o.z - o.d / 2, z1: o.z + o.d / 2 });
+        // oriented boxes: centre, half sizes and the object's rotation, so angled walls block exactly where they stand
+        const box = () => colliders.push({ x: o.x, z: o.z, hw: o.w / 2, hd: o.d / 2, c: Math.cos(o.rot || 0), s: Math.sin(o.rot || 0) });
+        if (o.type === 'wall' || (o.type === 'opening' && (o.sub === 'window' || o.sub === 'dock'))) box();
+        else if (o.type === 'box' && o.h > 0.3) box();
       });
     }
-    const blocked = (x, z, r) => colliders.some((c) => x > c.x0 - r && x < c.x1 + r && z > c.z0 - r && z < c.z1 + r);
+    const blocked = (x, z, r) => colliders.some((k) => {
+      const dx = x - k.x, dz = z - k.z, lx = dx * k.c - dz * k.s, lz = dx * k.s + dz * k.c;
+      return Math.abs(lx) < k.hw + r && Math.abs(lz) < k.hd + r;
+    });
     function findFree(x, z) {
       if (!blocked(x, z, 0.35)) return { x, z };
       for (let rad = 0.5; rad < 30; rad += 0.5) for (let a = 0; a < 6.283; a += 0.4) {
